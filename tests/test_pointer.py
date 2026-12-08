@@ -148,3 +148,18 @@ def test_the_matlab_script_matches_python(tmp_path):
     numbers = [float(v) for v in out.strip().splitlines()[-1].split()]
     models = ('span', 'linear', 'affine', 'dynamic')
     assert numbers == [held[m]['median_px'] for m in models] + [held[m]['p90_px'] for m in models]
+
+
+def test_a_detection_that_contradicts_the_profile_is_left_out():
+    """A sighting that sits still, moves against the command or moves at a far-off gain is not the pointer."""
+    episodes = pm.build_episodes(pm._items(pm._events_from(pm.synthesize(seed=7))))[0]
+    pairs = [(e, s) for e in episodes for s in e.samples]
+    assert pm.inconsistent(pairs) == set()
+    moving = [s for _, s in pairs if abs(pm._units_across(*next(p for p in pairs if p[1] is s))[0][0]) >= 200]
+    stuck, backwards, far = moving[:3]
+    stuck.found = stuck.start
+    backwards.found = (2 * backwards.start[0] - backwards.found[0], backwards.found[1])
+    far.found = (far.start[0] + (far.found[0] - far.start[0]) * 5, far.found[1])
+    assert pm.inconsistent(pairs) == {id(stuck), id(backwards), id(far)}
+    entry = next(iter(pm.report(episodes)['profiles'].values()))
+    assert entry['inconsistent'] == 3 and entry['samples'] == len(pairs) - 3
