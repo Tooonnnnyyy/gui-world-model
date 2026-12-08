@@ -3,8 +3,9 @@
     PYTHONPATH=/path/to/ode-muse-body/server python tests/fixtures/make_ode_fixture.py
 
 Ode's real `Device` (with a fake board transport: nothing is sent anywhere) and Ode's real `Phone` calibration
-write the input timeline. Only the pointer finder is replaced: it wiggles the pointer through `Phone` like the
-real one and reports where a simulated linear pointer is. Every number is synthetic; no device, no screen.
+write the input timeline: three runs of the two calibration stops, then one whole calibration (stops and grid).
+Only the pointer finder is replaced: it wiggles the pointer through `Phone` like the real one and reports where a
+simulated linear pointer is. Every number is synthetic; no device, no screen.
 """
 import asyncio
 import sys
@@ -59,6 +60,7 @@ async def calibrate(phone, pointer):
     phone.target_info = lambda: dict(SIZE)
     for _ in range(EPISODES):
         await phone._measure_stops()
+    assert await phone.start_calibration()
 
 
 def main(out: Path) -> None:

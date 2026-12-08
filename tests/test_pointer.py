@@ -57,7 +57,10 @@ def test_a_timeline_written_by_ode_parses_into_episodes(tmp_path):
     shutil.copy(FIXTURE, tmp_path / 'input-timelines.jsonl')
     episodes, skipped = pm.load_samples(tmp_path)
     assert not any(skipped.values())
-    assert [len(e.samples) for e in episodes] == [2, 2, 2]
+    assert [len(e.samples) for e in episodes] == [2, 2, 2, 2] + [1] * 9  # three stop runs, then stops and grid
+    grid = [e.samples[0] for e in episodes[4:]]
+    assert all(sample.start == (0.0, 0.0) for sample in grid)  # each grid point starts from home
+    assert sorted({sample.found[0] for sample in grid}) == [0.15, 0.5, 0.85]
     first, second = episodes[0].samples
     assert first.start == (0.0, 0.0) and first.found == (0.32609, 0.15)
     assert first.first == pm.HOME_REPORTS  # home reports set the speed state, not the position
@@ -90,6 +93,13 @@ def rows_with(*commands, observe=True):
 def test_an_unknown_move_ends_the_episode(commands, reason):
     episodes, skipped, _ = fitted(rows_with(*commands))
     assert episodes == [] and skipped[reason] == 1 and skipped['outside_episode'] == 1
+
+
+def test_a_sighting_ode_rejected_is_left_out():
+    rows = rows_with(('home', None, 'ok'), ('move', (40, 40), 'ok'))
+    rows[-1]['events'][0]['rejected'] = True
+    episodes, skipped = pm.build_episodes(pm._items(pm._events_from(rows)))
+    assert episodes == [] and skipped['rejected'] == 1
 
 
 def test_a_row_that_dropped_events_ends_the_episode():

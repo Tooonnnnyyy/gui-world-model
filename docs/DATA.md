@@ -11,10 +11,10 @@ Every event carries `mono_s`, the Mac's monotonic clock in seconds.
 
 | Event | Fields used | Meaning |
 |---|---|---|
-| `command_enqueue` | `command_id`, `command`, `args`, `link_generation` | a board command; `args` exists only for numbers-only commands (`move`, `home`, `scroll`, `tune`, `typing`), never for typed text |
+| `command_enqueue` | `command_id`, `command`, `args`, `link_generation` | a board command; `args` exists only on this event and only for numbers-only commands (`move`, `home`, `scroll`, `tune`, `typing`), never for typed text |
 | `command_write_done` | `command_id` | the line left the Mac: the first HID report starts about now |
 | `command_finish` | `command_id`, `outcome` | `ok`, or a failure whose delivery may be unknown |
-| `pointer_observed` | `phase`, `found`, `axes`, `span`, `device`, `orientation`, `width`, `height`, `anchor`, `pace_ms`, `escape_used` | where the pointer was seen, as screen fractions, or `found: null` |
+| `pointer_observed` | `phase`, `found`, `target`, `rejected`, `axes`, `span`, `device`, `orientation`, `width`, `height`, `anchor`, `pace_ms`, `escape_used` | where the pointer was seen, as screen fractions, or `found: null`. `phase` is `calibration` (the two stops), `calibration_grid` (nine points, each after a `home`) or `aim`. `rejected` is true when Ode itself discarded the sighting as something else that moved |
 
 `move` and `home` arguments are wire units: Ode has already multiplied them by `axes` (±1 per axis), so screen
 direction = wire × axes. The board splits a `move dx dy` into reports of at most `step` units (default 10), one every
@@ -33,6 +33,7 @@ pointer in a corner.
   with `|n| ≤ 24`. Its sample covers the reports since the previous sample (or since `home`) up to that wiggle.
 - Left out of the fit:
   - observations with `found: null`;
+  - observations Ode marked `rejected`;
   - observations within 3% of an edge (iOS stops the pointer there);
   - observations found by the escape probe;
   - observations whose `axes` or device shape differ from the episode's.
@@ -43,7 +44,8 @@ pointer in a corner.
 ## Collecting real data (attended, in Ode)
 
 1. Start Ode as usual: the iPad on AirPlay and Bluetooth, the owner present.
-2. Run **Calibrate** three to five times. Each run is one episode with two observations from a known corner.
+2. Run **Calibrate** three to five times. Each run gives one episode with two stops, then nine one-move episodes
+   (the grid), each from a known corner.
 3. Run a few ordinary tasks that tap. Each tap adds aiming observations.
 4. Run `python -m gui_world_model.pointer report --csv-dir runs/csv` here. Keep `runs/` out of git.
 

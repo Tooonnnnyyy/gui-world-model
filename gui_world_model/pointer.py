@@ -155,7 +155,7 @@ def _profile(observation) -> str:
 def build_episodes(items) -> tuple[list[Episode], dict]:
     """Cut the command stream into episodes and attach their observations. Returns episodes and skip counts."""
     episodes, skipped = [], {'no_args': 0, 'uncertain': 0, 'link_change': 0, 'axes_change': 0, 'edge': 0,
-                             'not_found': 0, 'escape': 0, 'outside_episode': 0, 'timeline_gap': 0}
+                             'not_found': 0, 'rejected': 0, 'escape': 0, 'outside_episode': 0, 'timeline_gap': 0}
     episode, link, session, step, pace = None, None, None, STEP, STEP_MS
 
     def close():
@@ -236,6 +236,9 @@ def _observe(episode, observation, skipped) -> None:
     found = observation.get('found')
     if not found:
         skipped['not_found'] += 1
+        return
+    if observation.get('rejected'):
+        skipped['rejected'] += 1  # Ode judged it something else that moved, not the pointer
         return
     if observation.get('escape_used'):
         skipped['escape'] += 1  # the escape probe moved the pointer by a route this tool does not rebuild
@@ -487,10 +490,9 @@ class _Writer:
     def command(self, t, name, args=None, link=1, duration=0.0):
         self.command_id += 1
         meta = {'command_id': self.command_id, 'command': name, 'source': 'foreground', 'link_generation': link}
-        if args is not None:
-            meta['args'] = list(args)
+        arguments = {} if args is None else {'args': list(args)}  # Ode puts them on command_enqueue only
         self.rows.append({'path': 'device/foreground', 'events': [
-            {'event': 'command_enqueue', 'mono_s': t, **meta},
+            {'event': 'command_enqueue', 'mono_s': t, **meta, **arguments},
             {'event': 'command_write_done', 'mono_s': t + 0.002, **meta},
             {'event': 'command_finish', 'mono_s': t + 0.004 + duration, **meta, 'outcome': 'ok'},
             {'event': 'finish', 'mono_s': t + 0.005 + duration, 'status': 'ok'}]})
