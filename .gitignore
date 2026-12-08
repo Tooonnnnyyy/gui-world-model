@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Private data: real timelines, frames, fitted outputs. Only synthetic fixtures under tests/fixtures are tracked.
+data/
+runs/
+outputs/
+*.jsonl
+!tests/fixtures/*.jsonl
+*.csv
+!tests/fixtures/*.csv
+
+# OS
+.DS_Store
