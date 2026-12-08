@@ -32,6 +32,9 @@ STANDARD_SPEED = STEP * 0.040 / (STEP_MS / 1000)  # units per 40 ms at the defau
 TAUS = (0.0, 0.02, 0.04, 0.08, 0.12, 0.16, 0.24, 0.32, 0.48, 0.64, 1.0, 1.6)  # seconds; 0 = static gain curve
 REBOOT_GAP_S = 600.0             # a monotonic clock that jumps back this far is a new boot of the Mac
 MODELS = ('span', 'linear', 'affine', 'dynamic')
+GATE_UNITS = 100                 # an axis with at least this many units moved is checked against the others
+GATE_RATIO = 2.5                 # a sample whose units-per-screen is off the profile median by more is left out
+GATE_MIN_SAMPLES = 5
 
 
 def lround(value: float) -> int:
@@ -406,6 +409,42 @@ def _describe(fit: Fit) -> dict:
     return out
 
 
+def _units_across(episode: Episode, sample: Sample) -> list[tuple[float, float | None]]:
+    """Per screen axis: units moved and the units per screen implied by the sample alone (None: it did not
+    move that way, or moved against the command)."""
+    out = []
+    for index, axis in enumerate('xy'):
+        units = features(episode, sample, None)[axis]['U']
+        moved = sample.found[index] - sample.start[index]
+        out.append((units, units / moved if units * moved > 0 and abs(moved) >= 0.01 else None))
+    return out
+
+
+def inconsistent(pairs: list[tuple[Episode, Sample]]) -> set[int]:
+    """Samples whose own motion contradicts the rest of their profile: a detection of something that is not the
+    pointer, which Ode's target check cannot reject where there is no target (the calibration stops).
+
+    An axis that moved at least GATE_UNITS must move with the command, by at least 1% of the screen, at a
+    units-per-screen within GATE_RATIO of the median of every sample's own estimate. This is data cleaning, like
+    the edge rule: it reads each sample's own ratio and never a fitted model, and a held-out sample's ratio
+    counts toward the median it is checked against."""
+    if len(pairs) < GATE_MIN_SAMPLES:
+        return set()
+    own = [_units_across(e, s) for e, s in pairs]
+    medians = []
+    for index in range(2):
+        ratios = [r[index][1] for r in own if abs(r[index][0]) >= GATE_UNITS and r[index][1] is not None]
+        medians.append(_percentile(ratios, .5) if ratios else None)
+    bad = set()
+    for (_, sample), axes in zip(pairs, own, strict=True):
+        for (units, ratio), median in zip(axes, medians, strict=True):
+            if abs(units) < GATE_UNITS or median is None:
+                continue
+            if ratio is None or not 1 / GATE_RATIO <= ratio / median <= GATE_RATIO:
+                bad.add(id(sample))
+    return bad
+
+
 def report(episodes: list[Episode], skipped: dict | None = None) -> dict:
     """Leave-one-episode-out pixel errors of every model, per device profile, plus the fit on all episodes."""
     cache, out = _cache(), {'skipped': skipped or {}, 'profiles': {}}
@@ -414,7 +453,9 @@ def report(episodes: list[Episode], skipped: dict | None = None) -> dict:
         by_profile.setdefault(episode.profile, []).append(episode)
     for profile, group in sorted(by_profile.items()):
         pairs = [(e, s) for e in group for s in e.samples]
-        entry = {'episodes': len(group), 'samples': len(pairs),
+        bad = inconsistent(pairs)
+        pairs = [(e, s) for e, s in pairs if id(s) not in bad]
+        entry = {'episodes': len(group), 'samples': len(pairs), 'inconsistent': len(bad),
                  'phases': {p: sum(s.phase == p for _, s in pairs) for p in sorted({s.phase for _, s in pairs})}}
         if len(group) < 3:
             entry['note'] = 'fewer than 3 episodes: no held-out error'
@@ -425,6 +466,8 @@ def report(episodes: list[Episode], skipped: dict | None = None) -> dict:
                 for held in group:
                     fit = Fit(model, [(e, s) for e, s in pairs if e is not held], cache)
                     for sample in held.samples:
+                        if id(sample) in bad:
+                            continue
                         guess = fit.predict(held, sample, cache)
                         if guess is None:
                             continue
@@ -444,14 +487,20 @@ def report(episodes: list[Episode], skipped: dict | None = None) -> dict:
 
 
 def write_csv(episodes: list[Episode], folder: Path) -> None:
-    """samples.csv and reports.csv for matlab/fit_pointer.m. Report indexes are 0-based and half-open [first, end)."""
+    """samples.csv and reports.csv for matlab/fit_pointer.m. Report indexes are 0-based and half-open [first, end).
+    Samples `inconsistent` leaves out of `report` are left out here too, so both fit the same samples."""
     folder.mkdir(parents=True, exist_ok=True)
+    bad = set()
+    for profile in {e.profile for e in episodes}:
+        bad |= inconsistent([(e, s) for e in episodes if e.profile == profile for s in e.samples])
     with (folder / 'samples.csv').open('w', newline='') as stream:
         out = csv.writer(stream)
         out.writerow(['profile', 'episode', 'phase', 'start_x', 'start_y', 'found_x', 'found_y', 'first', 'end',
                       'axis_x', 'axis_y', 'starts_x', 'starts_y', 'width', 'height', 'span_w', 'span_h'])
         for episode in episodes:
             for sample in episode.samples:
+                if id(sample) in bad:
+                    continue
                 starts = features(episode, sample, None)
                 out.writerow([episode.profile, episode.number, sample.phase, *sample.start, *sample.found,
                               sample.first, sample.end, *episode.axes, starts['x']['S'], starts['y']['S'],
